@@ -22,6 +22,12 @@ n: int = int(sys.argv[sys.argv.index("-n") + 1])  # número elegido
 NUMEROS_RULETA: int = 37  # Números del 0 al 36
 FRECUENCIA_ESPERADA: float = 1 / NUMEROS_RULETA  # ~0.027
 
+# Parámetros teóricos de la distribución uniforme discreta [0, 36]
+b = NUMEROS_RULETA - 1  # máximo número (36)
+a = 0  # mínimo número (0)
+MEDIA_TEORICA_DIST_UNIFORME: float = (a + b) / 2  # 18.0
+VARIANZA_TEORICA_DIST_UNIFORME: float = ((b - a + 1)**2 - 1) / 12
+DESV_TEORICA_DIST_UNIFORME: float = np.sqrt(VARIANZA_TEORICA_DIST_UNIFORME)
 
 def generar_nombre_archivo(tiradas: int, corridas: int, numero: int) -> str:
     """Genera un nombre de archivo único para la imagen de la gráfica."""
@@ -47,43 +53,73 @@ def girar_ruleta() -> int:
     return random.choice(crear_ruleta())
 
 
-def simular_corrida(tiradas: int, numero_elegido: int) -> Tuple[List[float], List[int]]:
+def simular_corrida(tiradas: int, numero_elegido: int) -> Tuple[List[float], List[int], List[float]]:
     """
-    Simula una corrida y retorna las frecuencias relativas acumuladas y todos los resultados
+    Simula una corrida y retorna frecuencias relativas acumuladas, resultados y varianzas acumuladas.
+    
+    Calcula la varianza de forma incremental usando el algoritmo de Welford para estabilidad numérica.
     
     Args:
         tiradas: Número de tiradas en la corrida
         numero_elegido: Número de la ruleta a seguir
         
     Returns:
-        Tupla con (frecuencias_relativas_acumuladas, resultados_de_tiradas)
+        Tupla con (frecuencias_relativas_acumuladas, resultados_de_tiradas, varianzas_acumuladas)
     """
     frecuencias_acumuladas: List[float] = []
+    varianzas_acumuladas: List[float] = []
     contador: int = 0
     resultados: List[int] = []
+    
+    # Variables para cálculo incremental de varianza (Welford)
+    mean: float = 0.0
+    M2: float = 0.0
     
     for i in range(1, tiradas + 1):
         resultado: int = girar_ruleta()
         resultados.append(resultado)
+        
+        # Actualizar frecuencia
         if resultado == numero_elegido:
             contador += 1
         frec_relativa: float = contador / i
         frecuencias_acumuladas.append(frec_relativa)
-    return frecuencias_acumuladas, resultados
+        
+        # Actualizar varianza incremental usando Welford
+        delta: float = resultado - mean
+        mean += delta / i
+        delta2: float = resultado - mean
+        M2 += delta * delta2
+        
+        # Calcular varianza muestral (n-1)
+        variance: float = M2 / i if i > 1 else 0.0
+        varianzas_acumuladas.append(variance)
+    
+    return frecuencias_acumuladas, resultados, varianzas_acumuladas
 
 # Ejecutar todas las corridas
 frec_acum_nro_todas_corridas: List[List[float]] = []
+varianzas_acum_todas_corridas: List[List[float]] = []
+medias_corridas: List[float] = []  # Medias de cada corrida para demostrar TCL
 todos_los_resultados: List[int] = []  # Recopilar todos los resultados para el histograma
 
 for corrida_num in range(c):
-    frecuencias, resultados = simular_corrida(t, n)
+    frecuencias, resultados, varianzas = simular_corrida(t, n)
     frec_acum_nro_todas_corridas.append(frecuencias)
+    varianzas_acum_todas_corridas.append(varianzas)
     todos_los_resultados.extend(resultados)  # Agregar resultados a la lista total
+    
+    # Calcular media de la corrida para TCL
+    media_corrida: float = np.mean(resultados)
+    medias_corridas.append(media_corrida)
 
 
 # print(f"todas_las_corridas: {todas_las_corridas}")
-# Crear tres subgráficas
-fig, (ax_convergencia_esperanza, ax_distribucion_var_aleatoria, ax_distribucion_campanas) = plt.subplots(1, 3, figsize=(20, 6)) # acepta parametros sharex, sharey para compartir datos para los ejes
+fig, axs = plt.subplots(nrows=2, ncols=2, figsize=(20, 12)) # 4 subgráficas en grid 2x2
+ax_convergencia_esperanza = axs[0, 0]
+ax_distribucion_var_aleatoria = axs[0, 1]
+ax_convergencia_varianza = axs[1, 0]
+ax_tcl = axs[1, 1]
 # figsize (inches)
 
 # ==================== GRÁFICO 1: CONVERGENCIA DE FRECUENCIAS ====================
@@ -91,7 +127,8 @@ fig, (ax_convergencia_esperanza, ax_distribucion_var_aleatoria, ax_distribucion_
 x: np.ndarray = np.arange(1, t + 1)
 for idx, frec_acum in enumerate(frec_acum_nro_todas_corridas):
     # print(f"Corrida :  {corrida}")
-    ax_convergencia_esperanza.plot(x, frec_acum, alpha=0.6, label=f'Corrida {idx + 1}')
+    label: str | None = f'Corrida {idx + 1}' if c <= 5 else None
+    ax_convergencia_esperanza.plot(x, frec_acum, alpha=0.6, label=label)
 
 # Graficar la frecuencia relativa esperada
 colors = mcolors.TABLEAU_COLORS
@@ -127,46 +164,61 @@ ax_distribucion_var_aleatoria.axhline(y=frecuencia_teorica, color='red', linesty
 ax_distribucion_var_aleatoria.set_xlabel('Números de la Ruleta')
 ax_distribucion_var_aleatoria.set_ylabel('Frecuencia Relativa')
 ax_distribucion_var_aleatoria.set_title(f'Distribución de la Variable Aleatoria Discreta\nTotal de tiradas: {len(todos_los_resultados)}')
-ax_distribucion_var_aleatoria.set_xticks(range(NUMEROS_RULETA))
-ax_distribucion_var_aleatoria.set_xticklabels(numeros, fontsize=8)
 ax_distribucion_var_aleatoria.legend(loc='best')
 ax_distribucion_var_aleatoria.grid(True, alpha=0.3, axis='y')
 
-# ==================== GRÁFICO 3: DISTRIBUCIÓN NORMAL TEÓRICA VS OBSERVADA ====================
-# Calcular parámetros observados
-media_observada: float = np.mean(todos_los_resultados)
-desv_observada: float = np.std(todos_los_resultados, ddof=1)
 
-# Calcular parámetros teóricos para una distribución uniforme en [0, 36]
-media_teorica: float = (0 + 36) / 2
-varianza_teorica: float = ((36 - 0 + 1)**2 - 1) / 12
-desv_teorica: float = np.sqrt(varianza_teorica)
+# ==================== GRÁFICO 3: CONVERGENCIA DE LA VARIANZA ====================
+# Graficar varianzas acumuladas para cada corrida
+for idx, varianzas in enumerate(varianzas_acum_todas_corridas):
+    label: str | None = f'Corrida {idx + 1}' if c <= 5 else None
+    ax_convergencia_varianza.plot(x, varianzas, alpha=0.6, label=label)
 
-# Crear histograma normalizado
-ax_distribucion_campanas.hist(todos_los_resultados, bins=37, density=True, alpha=0.6, color='steelblue', 
-         edgecolor='black', linewidth=0.5, label='Datos observados')
+# Graficar la varianza teórica esperada
+ax_convergencia_varianza.axhline(y=VARIANZA_TEORICA_DIST_UNIFORME, color='red', linestyle='--', linewidth=2, 
+            label=f'Varianza Teórica: {VARIANZA_TEORICA_DIST_UNIFORME:.4f}')
 
-# Crear rango de valores para las curvas normales
-x_range: np.ndarray = np.linspace(min(todos_los_resultados) - 5, max(todos_los_resultados) + 5, 200)
-
-# Curva normal teórica
-distribucion_teorica: np.ndarray = stats.norm.pdf(x_range, media_teorica, desv_teorica)
-ax_distribucion_campanas.plot(x_range, distribucion_teorica, 'r-', linewidth=2.5, 
-         label=f'Normal Teórica: μ={media_teorica:.2f}, σ={desv_teorica:.2f}')
-
-# Curva normal observada
-distribucion_observada: np.ndarray = stats.norm.pdf(x_range, media_observada, desv_observada)
-ax_distribucion_campanas.plot(x_range, distribucion_observada, 'g-', linewidth=2.5, 
-         label=f'Normal Observada: μ={media_observada:.2f}, σ={desv_observada:.2f}')
-
-ax_distribucion_campanas.set_xlabel('Números de la Ruleta')
-ax_distribucion_campanas.set_ylabel('Densidad de Probabilidad')
-ax_distribucion_campanas.set_title(f'Distribución Normal: Teórica vs Observada\n{len(todos_los_resultados)} tiradas')
-ax_distribucion_campanas.legend(loc='best')
-ax_distribucion_campanas.grid(True, alpha=0.3, axis='y')
+ax_convergencia_varianza.set_xlabel('Tiradas')
+ax_convergencia_varianza.set_ylabel('Varianza Acumulada')
+ax_convergencia_varianza.set_title(f'Convergencia de Varianza\n{c} Corridas de {t} Tiradas')
+ax_convergencia_varianza.legend(loc='best', fontsize=9)
+ax_convergencia_varianza.grid(True, alpha=0.3)
 
 
-# Guardar la gráfica en el directorio actual
+# ==================== GRÁFICO 4: TEOREMA CENTRAL DEL LÍMITE ====================
+# Parámetros para la distribución de medias muestrales según TCL
+media_observada_medias: float = np.mean(medias_corridas)
+desv_observada_medias: float = np.std(medias_corridas, ddof=1) if len(medias_corridas) > 1 else 0.0
+
+# Parámetros teóricos según TCL
+media_teorica_medias: float = MEDIA_TEORICA_DIST_UNIFORME
+desv_teorica_medias: float = DESV_TEORICA_DIST_UNIFORME / np.sqrt(t)  # Error estándar
+
+# Crear histograma de medias de corridas
+ax_tcl.hist(medias_corridas, bins=max(5, int(np.sqrt(c))), density=True, alpha=0.6, 
+            color='steelblue', edgecolor='black', linewidth=0.5, label='Medias observadas')
+
+# Rango para las curvas normales
+x_tcl: np.ndarray = np.linspace(min(medias_corridas) - 2, max(medias_corridas) + 2, 200)
+
+# Distribución normal teórica según TCL
+dist_teorica_tcl: np.ndarray = stats.norm.pdf(x_tcl, media_teorica_medias, desv_teorica_medias)
+ax_tcl.plot(x_tcl, dist_teorica_tcl, 'r-', linewidth=2.5, 
+            label=f'TCL Teórico: μ={media_teorica_medias:.2f}, σ={desv_teorica_medias:.4f}')
+
+# Distribución normal observada
+dist_observada_tcl: np.ndarray = stats.norm.pdf(x_tcl, media_observada_medias, desv_observada_medias)
+ax_tcl.plot(x_tcl, dist_observada_tcl, 'g-', linewidth=2.5, 
+            label=f'Observado: μ={media_observada_medias:.2f}, σ={desv_observada_medias:.4f}')
+
+ax_tcl.set_xlabel('Media de Tiradas')
+ax_tcl.set_ylabel('Densidad de Probabilidad')
+ax_tcl.set_title(f'Teorema Central del Límite\nDistribución de Medias ({c} corridas de {t} tiradas)')
+ax_tcl.legend(loc='best', fontsize=9)
+ax_tcl.grid(True, alpha=0.3, axis='y')
+
+
+# ==================== GUARDAR GRÁFICA EN DIRECTORIO LOCAL ====================
 directorio_actual: str = os.getcwd()
 directorio_destino: str = os.path.join(directorio_actual, "graficos_ruleta")
 nombre_archivo: str = generar_nombre_archivo(t, c, n)
